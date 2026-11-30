@@ -40,3 +40,12 @@ jobs:
             --cov=internet_app \
             --cov-report=term-missing \
             --cov-fail-under=60
+
+      # 6. Tests del Proyecto III (pipeline + modelo + API), siempre con la IA en modo mock
+      - name: Tests Proyecto III
+        working-directory: proyecto_iii
+        env:
+          AI_PROVIDER: mock
+        run: |
+          pip install -r requirements.txt
+          pytest -q

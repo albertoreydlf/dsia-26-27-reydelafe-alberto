@@ -1,0 +1,4 @@
+# se vuelve a crear cada vez que se lanza el pipeline
+data/predicciones.csv
+# ficheros que crea Aider al usarlo
+.aider*

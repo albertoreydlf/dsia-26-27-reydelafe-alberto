@@ -1,0 +1,38 @@
+# Despliegue del Proyecto III en Render (Blueprint): dos servicios, la API y la web
+# Uso: en Render -> New -> Blueprint -> elegir este repo. Render lee este fichero y crea los dos servicios.
+services:
+  # 1. La API (Flask + gunicorn): modelo de scikit-learn + Nemotron
+  - type: web
+    name: dsia-sueno-api-reydelafe
+    runtime: python
+    plan: free
+    branch: main
+    rootDir: proyecto_iii
+    # se reentrena el modelo al construir (tarda unos segundos) para que coincida con la version de scikit-learn instalada
+    buildCommand: pip install -r requirements.txt && python entrenamiento.py
+    startCommand: gunicorn api:app --bind 0.0.0.0:$PORT --workers 1 --timeout 120
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: AI_PROVIDER
+        value: nvidia
+      - key: LOG_LEVEL
+        value: INFO
+      - key: NVIDIA_API_KEY
+        sync: false   # Render la pide al crear el servicio; nunca va escrita en el repo
+
+  # 2. La web (Streamlit): solo habla con la API por HTTP
+  - type: web
+    name: dsia-sueno-web-reydelafe
+    runtime: python
+    plan: free
+    branch: main
+    rootDir: proyecto_iii
+    buildCommand: pip install -r requirements.txt
+    startCommand: streamlit run web.py --server.port $PORT --server.address 0.0.0.0 --server.headless true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: API_URL
+        value: https://dsia-sueno-api-reydelafe.onrender.com

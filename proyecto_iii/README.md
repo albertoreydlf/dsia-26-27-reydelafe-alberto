@@ -1,165 +1,185 @@
-# Proyecto II - Sueño, hábitos nocturnos y clima
+# Proyecto III - Sueño, hábitos nocturnos y clima (solución end-to-end)
 
-Este proyecto predice la categoría de deuda de sueño de una persona a partir de sus hábitos antes de dormir (minutos de móvil, cafeína, ejercicio...) y del clima de ese día. Después, un modelo de lenguaje explica la predicción con palabras sencillas.
+Una aplicación web que predice la **deuda de sueño** de una persona a partir de sus hábitos antes de dormir (minutos de móvil, cafeína, ejercicio...) y del clima de ese día, y en la que un **modelo de lenguaje** explica la predicción y responde dudas en un **chatbot**.
 
-Todo se ejecuta con un solo comando y es la base del Proyecto III.
+Es la continuación del Proyecto II (mismo repo, mismos datos, mismo modelo de scikit-learn y mismo cliente de IA). Aquí se completa el ciclo: **API + web + monitorización + CI + despliegue**.
 
-## Qué hace, paso a paso
+- **Web:** https://dsia-sueno-web-reydelafe.onrender.com
+- **API:** https://dsia-sueno-api-reydelafe.onrender.com (prueba `/health`)
+
+> Render, en el plan gratuito, "duerme" los servicios que no se usan: la primera visita puede tardar alrededor de un minuto.
+
+## Arquitectura
 
 ```text
-CSV del sueño + API del clima  ->  ingesta.py        (une las dos fuentes en una tabla)
-tabla unida                    ->  entrenamiento.py  (entrena y guarda el modelo de scikit-learn)
-modelo guardado                ->  procesamiento.py  (carga el modelo y predice)
-predicción                     ->  cliente_ia.py     (un modelo de lenguaje la explica)
+CSV del sueño (Kaggle) + clima real 2025 (API Open-Meteo)
+        │  ingesta.py          une las dos fuentes en una tabla
+        ▼
+  entrenamiento.py             Random Forest de scikit-learn → models/modelo.joblib
+        │
+        ▼
+  procesamiento.py             carga el modelo y predice
+        │
+        ▼
+  cliente_ia.py                Nemotron (NVIDIA) explica la predicción y hace de chatbot · modo mock sin internet
+        │
+        ▼
+  api.py  (Flask + gunicorn)   /health · /predict · /chat · /metrics · /logs · /opciones
+        │  HTTP (JSON)
+        ▼
+  web.py  (Streamlit)          3 pestañas: Predicción · Chatbot · Monitorización
+        │
+        ▼
+  Render                       dos servicios (API y web) descritos en render.yaml
 ```
 
-`pipeline.py` lanza los cuatro pasos en orden y va escribiendo logs de lo que hace.
+La idea principal es que **cada pieza hace una sola cosa** y se comunica con la siguiente por un "contrato":
 
-## Datos
-
-### Dataset del sueño
-
-- Nombre: Sleep Debt and Screen Time: Late Night Phone Habits
-- Origen: https://www.kaggle.com/datasets/samartalwar/sleep-debt-and-screen-time-late-night-phone-habits
-- Autor: samartalwar (Kaggle)
-- Licencia: CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
-- Fecha de descarga: 11 de octubre de 2026
-- Tiene 8.500 filas y 18 columnas, sin huecos. No he modificado el fichero original.
-
-### Clima
-
-- Fuente: API histórica de Open-Meteo (https://open-meteo.com/). Es gratuita y no pide clave.
-- Se descarga el clima diario de 2025 de cinco ciudades: Madrid, Barcelona, Sevilla, Las Palmas de Gran Canaria y Santa Cruz de Tenerife.
-- Variables: temperatura media, máxima y mínima, lluvia, horas de luz, humedad, presión, nubosidad y viento máximo.
-
-### Aviso importante: la ciudad y la fecha son inventadas
-
-El dataset del sueño no dice dónde vive cada persona ni qué día se midió. Para poder unir el clima, a cada persona se le asigna una ciudad y una fecha al azar (con semilla fija, para que salga siempre igual). Aunque no tenga mucha utilidad real se hace porque es un trabajo de clase,uniendo a nuestros datos datos externos
-
-El clima es real, pero la unión es sintética. Por eso **no se puede sacar ninguna conclusión sobre si el clima afecta al sueño**.Es todo una prueba.
-
-
-### Por qué estos datos
-
-Me interesa la relación entre lo que hacemos antes de dormir y cómo descansamos. Ya trabajé con este dataset en el Proyecto I, así que lo conocía y sabía que estaba limpio.
+- La **web no toca el modelo**: todo se lo pide a la API por HTTP (hasta los valores de los desplegables salen de `/opciones`).
+- La **API no limpia datos ni entrena**: reutiliza las funciones del Proyecto II.
+- El **modelo de lenguaje es un borde sustituible**: por defecto es `mock` (respuesta fija, sin internet ni clave), y con `AI_PROVIDER=nvidia` usa Nemotron. Por eso los tests y el CI funcionan sin claves.
 
 ## Estructura
 
 ```text
-proyecto_ii/
-  ingesta.py         (lee el CSV, descarga el clima y une las dos tablas)
-  entrenamiento.py   (entrena el modelo, lo mide y lo guarda)
-  procesamiento.py   (carga el modelo y predice)
-  cliente_ia.py      (explica la predicción: modo mock y API de NVIDIA)
-  pipeline.py        (ejecuta todo en orden)
-  tests/             (17 tests con pytest)
-  data/              (el CSV original y la tabla con clima)
-  models/            (el modelo entrenado y sus métricas)
-  .env.example       (plantilla de las claves, sin valores)
-  requirements.txt
-  AI_USAGE.md
+proyecto_iii/
+  ingesta.py          lee el CSV del sueño, descarga el clima y une las dos tablas
+  entrenamiento.py    entrena el modelo, lo mide y lo guarda
+  procesamiento.py    carga el modelo y predice
+  cliente_ia.py       explicación y chatbot (mock o NVIDIA)
+  pipeline.py         ejecuta ingesta → entrenamiento → inferencia → explicación
+  api.py              API Flask (nuevo en el III)
+  web.py              interfaz web Streamlit (nuevo en el III)
+  tests/              27 tests con pytest
+  scripts/smoke_test.sh  comprobación rápida de una API desplegada
+  data/  models/      datos y modelo entrenado
+  AGENTS.md  opencode.json  .qwen/   contexto y configuración para agentes de IA
+  .env.example  .python-version  requirements.txt
+  RELEASE.md  AI_USAGE.md
+../render.yaml        despliegue en Render (en la raíz del repo)
 ```
 
-## Instalación
+## Instalación (local)
 
-Desde la raíz del repositorio, con el entorno virtual activado:
+Con [uv](https://docs.astral.sh/uv/):
 
 ```bash
-pip install -r proyecto_ii/requirements.txt
+cd proyecto_iii
+uv venv --python 3.12
+source .venv/bin/activate
+uv pip install -r requirements.txt
 ```
 
-Para usar el modelo de lenguaje real hace falta una clave gratuita de NVIDIA (https://build.nvidia.com).(Iniciar sesiony pedir una PAI_KEY,que es gratis,a diferencia de la de hugging face) Se copia la plantilla y se rellena:
+O con pip normal: `python3.12 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt`.
+
+Para usar el modelo de lenguaje real hace falta una clave gratuita de NVIDIA (https://build.nvidia.com → iniciar sesión → *Get API Key*):
 
 ```bash
-cp proyecto_ii/.env.example proyecto_ii/.env
+cp .env.example .env      # y rellenar NVIDIA_API_KEY
 ```
 
-El fichero `.env` no se sube a Git. Sin la clave de nvidia, el proyecto funciona igual en modo `mock`,aunque este es un mensaje predeterminado que he creado 
-y que responde siempre igual
+Sin clave todo funciona igual en modo `mock`.
 
-## Cómo ejecutarlo
+## Cómo usarlo
+
+Todos los comandos, desde `proyecto_iii/` con el entorno activado.
+
+**1. Entrenar e inferir (el pipeline del Proyecto II):**
 
 ```bash
-python proyecto_ii/pipeline.py                                    # todo, con la explicación en modo mock
-python proyecto_ii/pipeline.py --proveedor nvidia                 # todo, con la explicación del modelo de la API de NVIDIA
-python proyecto_ii/pipeline.py --sin-descarga                     # sin volver a pedir el clima (usa la tabla guardada)
-python proyecto_ii/pipeline.py --sin-descarga --proveedor nvidia  # lo mismo, con el modelo de lenguaje real
+python pipeline.py --sin-descarga      # entrena y predice con la tabla ya guardada
+python entrenamiento.py                # solo reentrenar el modelo
 ```
 
-- `--sin-descarga` no vuelve a llamar a la API del clima: usa la tabla con clima que ya está guardada en `data/`. El resultado es el mismo, porque la descarga da siempre la misma tabla.
-- `--proveedor` elige quién explica la predicción: `mock` (por defecto) o `nvidia`.
+**2. Arrancar la API** (terminal 1):
 
-Cada fichero también se puede lanzar por separado, por ejemplo `python proyecto_ii/entrenamiento.py`.
+```bash
+python api.py                          # IA en modo mock
+AI_PROVIDER=nvidia python api.py       # IA real con Nemotron (usa la clave del .env)
+```
+
+**3. Arrancar la web** (terminal 2) → se abre en http://localhost:8501:
+
+```bash
+streamlit run web.py
+```
+
+**4. Probar la API a mano:**
+
+```bash
+curl http://127.0.0.1:8000/health
+
+curl -X POST http://127.0.0.1:8000/predict -H 'Content-Type: application/json' -d '{
+  "age": 29, "gender": "Female", "occupation_type": "Student", "chronotype": "Night Owl",
+  "bedtime_phone_minutes": 120, "primary_bedtime_app": "TikTok / Reels",
+  "screen_brightness_pct": 60, "blue_light_filter_active": 0,
+  "caffeine_post_5pm_mg": 80, "physical_activity_min": 20,
+  "ciudad": "Sevilla", "fecha": "2025-07-15"}'
+
+curl -X POST http://127.0.0.1:8000/chat -H 'Content-Type: application/json' -d '{"mensaje": "¿Cómo duermo mejor?"}'
+```
+
+## La API
+
+| Ruta | Qué hace | Errores |
+| --- | --- | --- |
+| `GET /health` | Comprueba modelo, datos e IA. `ok` (200) o `degraded` (503) | — |
+| `POST /predict` | Hábitos + ciudad + día → clima real de ese día → predicción, confianza, probabilidades y explicación | 400 si faltan campos o son incorrectos. Si falla la IA, la predicción llega igual con un `aviso` |
+| `POST /chat` | Chatbot sobre el sueño con memoria de la conversación | 400 mensaje vacío · 503 si la IA no responde |
+| `GET /metrics` | Peticiones, errores, predicciones por categoría, latencia de la IA y métricas del modelo | — |
+| `GET /logs` | Últimas 50 líneas de log | — |
+| `GET /opciones` | Valores válidos de los desplegables (salen de los datos) | — |
+
+Cada petición lleva un `request_id` que aparece en la respuesta y en los logs, junto con la latencia de la IA (`latency_ms`).
+
+## La web
+
+- **🔮 Predicción** (línea de producto): formulario en tres tarjetas → predicción, confianza, gráfico de probabilidades, explicación del modelo de lenguaje, clima usado y la respuesta JSON completa de la API (evidencia de que la web usa el backend real).
+- **💬 Chatbot**: conversación con Nemotron sobre hábitos de sueño (sin diagnósticos médicos).
+- **🩺 Monitorización** (línea de operación): estado de `/health`, métricas del servicio y del modelo y últimos logs.
+
+## Datos
+
+- **Sueño:** [Sleep Debt and Screen Time: Late Night Phone Habits](https://www.kaggle.com/datasets/samartalwar/sleep-debt-and-screen-time-late-night-phone-habits) (Kaggle, samartalwar), licencia CC BY-SA 4.0. 8.500 personas, 18 columnas.
+- **Clima:** API histórica de [Open-Meteo](https://open-meteo.com/) (gratis, sin clave), clima diario de 2025 en Madrid, Barcelona, Sevilla, Las Palmas de Gran Canaria y Santa Cruz de Tenerife.
+- **Aviso:** el dataset no dice dónde ni cuándo se midió a cada persona, así que la ciudad y la fecha se asignan al azar (con semilla fija). El clima es real, pero la unión es sintética: **no se puede sacar ninguna conclusión sobre si el clima afecta al sueño**. En la web, el clima que se usa es el real del día y la ciudad que elige el usuario.
 
 ## Modelo de scikit-learn
 
-- **Qué predice:** la columna `sleep_debt_category`, que tiene cuatro valores: Optimal Recovery, Mild Deficit, Moderate Debt y Severe Sleep Debt.
-- **Con qué:** 10 hábitos de antes de dormir (edad, género, ocupación, cronotipo, minutos de móvil, app principal, brillo de pantalla, filtro de luz azul, cafeína y ejercicio) y las 9 variables de clima (temperatura media, máxima y mínima, lluvia, horas de luz, humedad, presión, nubosidad y viento máximo).
-- **Qué se deja fuera:** las horas dormidas y el resto de medidas de después de dormir. La categoría se calcula a partir de las horas dormidas, así que usarlas sería hacer trampa: el modelo acertaría casi el 100 % sin aprender nada (fuga de información).
-- **Modelo:** un Random Forest dentro de un `Pipeline` de scikit-learn, que también convierte las columnas de texto en números (one-hot).
-- **Reparto de datos:** 70 % train, 15 % validación y 15 % test (5.950, 1.275 y 1.275 personas), manteniendo la proporción de las categorías.
-- **Dónde se guarda:** `models/modelo.joblib`. Las métricas quedan en `models/metricas.json`.
-- **Versión:** el modelo guardado se entrenó con scikit-learn 1.9.1. Con otra versión puede salir un aviso al cargarlo; en ese caso basta con volver a entrenarlo con `python proyecto_ii/entrenamiento.py`, que tarda un segundo. Los números pueden cambiar un poco de una versión a otra.
+- Predice `sleep_debt_category`: Optimal Recovery, Mild Deficit, Moderate Debt o Severe Sleep Debt.
+- Usa 10 hábitos de antes de dormir + 9 variables de clima. Las horas dormidas se dejan fuera porque la categoría se calcula con ellas (fuga de información).
+- Random Forest dentro de un `Pipeline` (one-hot para las columnas de texto). Reparto 70 % train, 15 % validación y 15 % test, estratificado.
+- En test: **accuracy 68,4 %** y **F1 macro 0,57**, frente al 52,5 % de decir siempre la categoría más común. El clima no mejora la predicción, como se esperaba al ser una unión sintética.
 
-### Resultados
+## Modelo de lenguaje
 
-Se entrenan dos modelos con las mismas personas, uno sin clima y otro con clima, y se comparan en validación:
+- **Proveedor:** NVIDIA build (https://build.nvidia.com), cuenta gratuita de desarrollador.
+- **Modelo:** `nvidia/nemotron-3.5-super-vl-120b-a12b`, sin modo "thinking" (respuestas cortas).
+- **Usos:** explicar en 3 frases la predicción con un consejo, y responder en el chatbot.
+- **Por qué no Hugging Face:** la cuenta gratuita no tiene créditos y la API devuelve 402. El profesor recomendó NVIDIA. El código de Hugging Face sigue comentado en `cliente_ia.py`.
 
-| Medida (validación) | Sin clima | Con clima |
-| --- | --- | --- |
-| Accuracy | 72,3 % | 71,5 % |
-| F1 macro | 0,642 | 0,615 |
-
-El modelo que se guarda es el que usa clima. En test saca:
-
-| Medida (test) | Valor |
-| --- | --- |
-| Accuracy | 68,4 % |
-| F1 macro | 0,572 |
-| Acierto diciendo siempre la categoría más común | 52,5 % |
-
-Cómo lo leo:
-
-- Los hábitos sí ayudan a predecir: el modelo acierta unos 16 puntos más que decir siempre la categoría más común.
-- **El clima no mejora la predicción**, sale incluso un poco peor. Es lo esperado, porque la ciudad y la fecha son inventadas y el clima no tiene relación real con cada persona.
-- Se guarda el modelo con clima de todas formas, porque es el recorrido completo (datos + API + modelo) que se ampliará en el Proyecto III.
-- El modelo falla sobre todo con los casos graves (Severe Sleep Debt), que confunde con Moderate Debt. Por eso el F1 macro es más bajo que el accuracy.
-
-## Modelo de lenguaje por API
-
-- **Proveedor:** NVIDIA (https://build.nvidia.com), con una cuenta gratuita de desarrollador.
-- **Tarea:** chat (generación de texto).
-- **Modelo:** `nvidia/nemotron-3.5-super-vl-120b-a12b`.
-- **Para qué se usa:** recibe la predicción del modelo de scikit-learn, su confianza y los hábitos de la persona, y devuelve una explicación de tres frases en español con un consejo.
-- **Modo mock:** devuelve un texto fijo sin usar internet ni clave. Es el modo por defecto y el único que usan los tests.
-
-Ejemplo de respuesta real:
-
-> El modelo predice que tienes una "Deuda de Sueño Moderada", lo que significa que probablemente no estás descansando lo suficiente. La confianza de la predicción es de 0.52, por lo que es un resultado con certeza baja y solo una referencia. Intenta reducir el uso del teléfono antes de dormir, especialmente Instagram y Reddit, para mejorar la calidad de tu descanso.
-
-### Por qué NVIDIA y no Hugging Face
-
-El enunciado recomienda Hugging Face y fue lo primero que probé porque es lo que se dijo en clase. Creé la cuenta y un token con permiso de inferencia, y el token funcionaba, pero la API devolvió un error 402 (Payment Required),porque no tenia creditos,que son de pago. Despues de escribir un correo a david,me recomendo esta api de nvidia y la use,que si que es gratis y ademas proporciona un modelo de lenguaje bueno, que da respuesta completas.Le desactive el modo de "pensar" porque como tiene que responder solo con tres frases no es necesario
-
-El código de Hugging Face sigue en `cliente_ia.py`, comentado y con una nota que explica esto. `.env.example` mantiene también `HF_TOKEN=` por si en el futuro tengo créditos y los quiero usar.
-
-## Tests
+## Tests e integración continua
 
 ```bash
-cd proyecto_ii
-pytest -v
+pytest -q          # 27 passed, sin red ni claves (la IA va en mock)
 ```
 
-Hay 17 tests: 16 unitarios y 1 de integración. Ninguno usa internet: la API del clima y la de NVIDIA se sustituyen por imitaciones. Uno de ellos carga el modelo guardado y comprueba que predice.
+- 17 tests del Proyecto II (ingesta, modelo, cliente IA, pipeline) + 10 de la API: camino feliz, errores 400, IA caída (503 en el chat y predicción sin explicación en `/predict`), health degradado y métricas.
+- GitHub Actions (`.github/workflows/ci.yml`) los ejecuta en cada push y en cada pull request.
 
-## Qué se ampliará en el Proyecto III
+## Despliegue (Render)
 
-- Una API propia para pedir predicciones (usará `predecir` de `procesamiento.py` y `explicar_prediccion` de `cliente_ia.py`).
-- Integración continua (CI) con estos tests.
-- Más robustez, despliegue y monitorización.
+El despliegue está descrito como código en `render.yaml` (raíz del repo): dos servicios gratuitos, `dsia-sueno-api-reydelafe` (API) y `dsia-sueno-web-reydelafe` (web).
 
-El código está separado en un fichero por tarea para poder añadir todo eso sin reescribir lo que ya hay.
+1. **Build.** Render instala `requirements.txt` y reentrena el modelo (`python entrenamiento.py`, unos segundos) para que coincida con su versión de scikit-learn. Python 3.12 (`PYTHON_VERSION`).
+2. **Variables de entorno.** API: `AI_PROVIDER=nvidia`, `LOG_LEVEL=INFO` y `NVIDIA_API_KEY` (secreto, se introduce en el panel de Render y nunca en el repo). Web: `API_URL` con la URL pública de la API.
+3. **Start.** API: `gunicorn api:app --bind 0.0.0.0:$PORT --workers 1 --timeout 120` · Web: `streamlit run web.py --server.port $PORT --server.address 0.0.0.0 --server.headless true`.
+4. **Health check y smoke.** Render vigila `/health`. Tras cada despliegue: `bash scripts/smoke_test.sh https://dsia-sueno-api-reydelafe.onrender.com` → `OK`.
+5. **Rollback.** En el panel de Render → *Events* → elegir el despliegue anterior → *Rollback*. O `git revert` del commit en `main` (Render redespliega solo).
 
-## Uso de IA
+Para crearlo desde cero: Render → **New → Blueprint** → elegir este repo → rellenar `NVIDIA_API_KEY` → *Apply*.
 
-Está explicado en `AI_USAGE.md`.
+## Versión y uso de IA
+
+- Release candidate `v0.9.0-rc1`: ver `RELEASE.md`.
+- Uso de IA en el desarrollo y en el producto: ver `AI_USAGE.md`.

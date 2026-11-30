@@ -1,4 +1,4 @@
-"""Cliente de IA: pide a un modelo de lenguaje que explique la prediccion (mock o NVIDIA)."""
+"""Cliente de IA: explica la prediccion y contesta al chatbot (mock o NVIDIA)."""
 
 import logging
 import os
@@ -44,8 +44,8 @@ def construir_prompt(habitos, prediccion, confianza):
     )
 
 
-def explicar_con_nvidia(prompt, modelo=MODELO_NVIDIA):
-    """Manda el prompt a la API de NVIDIA y devuelve el texto de la respuesta."""
+def llamar_nvidia(mensajes, modelo=MODELO_NVIDIA, max_tokens=1024):
+    """Manda una conversacion a la API de NVIDIA y devuelve el texto de la respuesta."""
     clave = os.getenv("NVIDIA_API_KEY")
     if not clave:
         raise ErrorClienteIA("Falta NVIDIA_API_KEY en el fichero .env")
@@ -55,13 +55,13 @@ def explicar_con_nvidia(prompt, modelo=MODELO_NVIDIA):
     cuerpo = {
         # que modelo queremos que conteste (su id en el catalogo de NVIDIA)
         "model": modelo,
-        # la conversacion: un solo mensaje, escrito por el usuario, con nuestro prompt
-        "messages": [{"role": "user", "content": prompt}],
+        # la conversacion: una lista de mensajes, cada uno con su rol (system, user o assistant)
+        "messages": mensajes,
         # tope de largo de la respuesta (un token es mas o menos un trozo de palabra)
-        "max_tokens": 1024,
+        "max_tokens": max_tokens,
         # creatividad: cerca de 0 contesta casi siempre igual, cerca de 1 varia mas
         "temperature": 0.2,
-        # este modelo puede "pensar" antes de contestar, para 3 frases no hace falta
+        # este modelo puede "pensar" antes de contestar, para respuestas cortas no hace falta
         "chat_template_kwargs": {"enable_thinking": False},
     }
     try:
@@ -76,6 +76,11 @@ def explicar_con_nvidia(prompt, modelo=MODELO_NVIDIA):
     if not texto.strip():
         raise ErrorClienteIA("NVIDIA contesto, pero la respuesta vino vacia")
     return texto.strip()
+
+
+def explicar_con_nvidia(prompt, modelo=MODELO_NVIDIA):
+    """Pide a NVIDIA la explicacion de una prediccion (un solo mensaje del usuario)."""
+    return llamar_nvidia([{"role": "user", "content": prompt}], modelo)
 
 
 def explicar_prediccion(habitos, prediccion, confianza, proveedor="mock", modelo=MODELO_NVIDIA):
@@ -110,5 +115,42 @@ def explicar_prediccion(habitos, prediccion, confianza, proveedor="mock", modelo
     #     )
     #     texto = resultado.choices[0].message.content or ""
     #     return Explicacion(proveedor="huggingface", modelo="openai/gpt-oss-120b", texto=texto)
+
+    raise ErrorClienteIA(f"Proveedor no soportado: {proveedor}")
+
+
+# ---------------------------------------------------------------------------
+# Chatbot (nuevo en el Proyecto III)
+# ---------------------------------------------------------------------------
+
+# instrucciones fijas que le damos al modelo antes de la conversacion (mensaje "system")
+SISTEMA_CHAT = (
+    "Eres un asistente que responde dudas sobre habitos de sueno de forma sencilla y cercana. "
+    "Contesta siempre en espanol y en pocas frases. No des diagnosticos medicos: "
+    "si alguien describe un problema serio, recomienda consultar con un profesional."
+)
+# cuantos mensajes anteriores le mandamos como memoria (mas mensajes = mas tokens)
+MAX_MENSAJES_HISTORIAL = 10
+
+
+def responder_chat(mensaje, historial=None, proveedor="mock", modelo=MODELO_NVIDIA):
+    """Contesta un mensaje del chatbot teniendo en cuenta la conversacion anterior."""
+    historial = historial or []
+
+    if proveedor == "mock":
+        # respuesta fija: sirve para los tests y para probar la web sin clave
+        texto = (
+            f"[mock] He recibido tu mensaje: '{mensaje[:60]}'. "
+            "Aqui contestaria el modelo de lenguaje."
+        )
+        return Explicacion(proveedor="mock", modelo="ninguno", texto=texto)
+
+    if proveedor == "nvidia":
+        # primero las instrucciones, luego lo ultimo de la conversacion y al final la pregunta nueva
+        mensajes = [{"role": "system", "content": SISTEMA_CHAT}]
+        mensajes += historial[-MAX_MENSAJES_HISTORIAL:]
+        mensajes.append({"role": "user", "content": mensaje})
+        texto = llamar_nvidia(mensajes, modelo, max_tokens=512)
+        return Explicacion(proveedor="nvidia", modelo=modelo, texto=texto)
 
     raise ErrorClienteIA(f"Proveedor no soportado: {proveedor}")

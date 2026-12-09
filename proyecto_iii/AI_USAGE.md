@@ -46,6 +46,12 @@ En este proyecto la IA aparece de dos formas distintas:
 - **Decisión:** el modelo se reentrena en el build de Render para que coincida con su versión de scikit-learn (el `.joblib` guardado se hizo con la 1.9.1).
 - **Verificación:** smoke test → `OK` contra la API en local.
 
+#### 2026-12-09 — Versión final (v1.0.0)
+- **Herramienta:** Claude · **Objetivo:** dejar el proyecto listo para la entrega.
+- **Lo que pedí yo:** tras la exposición vi dos cosas que quería cambiar. La primera, que la web fallaba si la API de Render estaba dormida (me pasó a mí probándola). La segunda, que obligar a meter ciudad y fecha no tenía sentido para alguien que quiere su predicción de verdad, porque el clima es sintético y no ayuda.
+- **Cambios:** la web espera a que la API despierte y ya no se queda guardado el error; el clima pasa a ser opcional (si no se elige, se usa un modelo solo con hábitos, que además acierta algo más: 69,8 % frente a 68,4 % en test); `scikit-learn` fijado a 1.9.1 para que los modelos guardados se carguen igual en todas partes.
+- **Verificación:** `pytest -q` → 29 passed; prueba de la web con y sin clima y con la API apagada y encendida.
+
 ## 2. IA dentro del producto
 
 - **Proveedor:** NVIDIA build (https://build.nvidia.com), cuenta gratuita de desarrollador.

@@ -50,7 +50,7 @@ proyecto_iii/
   pipeline.py         ejecuta ingesta → entrenamiento → inferencia → explicación
   api.py              API Flask (nuevo en el III)
   web.py              interfaz web Streamlit (nuevo en el III)
-  tests/              27 tests con pytest
+  tests/              29 tests con pytest
   scripts/smoke_test.sh  comprobación rápida de una API desplegada
   data/  models/      datos y modelo entrenado
   AGENTS.md  opencode.json  .qwen/   contexto y configuración para agentes de IA
@@ -124,7 +124,7 @@ curl -X POST http://127.0.0.1:8000/chat -H 'Content-Type: application/json' -d '
 | Ruta | Qué hace | Errores |
 | --- | --- | --- |
 | `GET /health` | Comprueba modelo, datos e IA. `ok` (200) o `degraded` (503) | — |
-| `POST /predict` | Hábitos + ciudad + día → clima real de ese día → predicción, confianza, probabilidades y explicación | 400 si faltan campos o son incorrectos. Si falla la IA, la predicción llega igual con un `aviso` |
+| `POST /predict` | Hábitos (y, si quieres, ciudad + día) → predicción, confianza, probabilidades y explicación. Con ciudad y día usa el clima real de ese día y el modelo con clima; sin ellos, el modelo solo con hábitos | 400 si faltan campos, son incorrectos o mandas ciudad sin día (o al revés). Si falla la IA, la predicción llega igual con un `aviso` |
 | `POST /chat` | Chatbot sobre el sueño con memoria de la conversación | 400 mensaje vacío · 503 si la IA no responde |
 | `GET /metrics` | Peticiones, errores, predicciones por categoría, latencia de la IA y métricas del modelo | — |
 | `GET /logs` | Últimas 50 líneas de log | — |
@@ -134,7 +134,8 @@ Cada petición lleva un `request_id` que aparece en la respuesta y en los logs, 
 
 ## La web
 
-- **🔮 Predicción** (línea de producto): formulario en tres tarjetas → predicción, confianza, gráfico de probabilidades, explicación del modelo de lenguaje, clima usado y la respuesta JSON completa de la API (evidencia de que la web usa el backend real).
+- **🔮 Predicción** (línea de producto): formulario en tres tarjetas → predicción, confianza, gráfico de probabilidades, explicación del modelo de lenguaje y la respuesta JSON completa de la API (evidencia de que la web usa el backend real). El clima es **opcional**: con el interruptor "Añadir el clima de un día concreto" aparecen la ciudad y el día; si no, se predice solo con los hábitos.
+- Al abrirla, la web **despierta la API** si estaba dormida (plan gratuito de Render) y espera a que conteste antes de enseñar el formulario.
 - **💬 Chatbot**: conversación con Nemotron sobre hábitos de sueño (sin diagnósticos médicos).
 - **🩺 Monitorización** (línea de operación): estado de `/health`, métricas del servicio y del modelo y últimos logs.
 
@@ -142,7 +143,7 @@ Cada petición lleva un `request_id` que aparece en la respuesta y en los logs, 
 
 - **Sueño:** [Sleep Debt and Screen Time: Late Night Phone Habits](https://www.kaggle.com/datasets/samartalwar/sleep-debt-and-screen-time-late-night-phone-habits) (Kaggle, samartalwar), licencia CC BY-SA 4.0. 8.500 personas, 18 columnas.
 - **Clima:** API histórica de [Open-Meteo](https://open-meteo.com/) (gratis, sin clave), clima diario de 2025 en Madrid, Barcelona, Sevilla, Las Palmas de Gran Canaria y Santa Cruz de Tenerife.
-- **Aviso:** el dataset no dice dónde ni cuándo se midió a cada persona, así que la ciudad y la fecha se asignan al azar (con semilla fija). El clima es real, pero la unión es sintética: **no se puede sacar ninguna conclusión sobre si el clima afecta al sueño**. En la web, el clima que se usa es el real del día y la ciudad que elige el usuario.
+- **Aviso:** el dataset no dice dónde ni cuándo se midió a cada persona, así que la ciudad y la fecha se asignan al azar (con semilla fija). El clima es real, pero la unión es sintética: **no se puede sacar ninguna conclusión sobre si el clima afecta al sueño**. Por eso en la web el clima es opcional: si el usuario no lo pide, se usa el modelo solo con hábitos.
 
 ## Modelo de scikit-learn
 
@@ -150,6 +151,8 @@ Cada petición lleva un `request_id` que aparece en la respuesta y en los logs, 
 - Usa 10 hábitos de antes de dormir + 9 variables de clima. Las horas dormidas se dejan fuera porque la categoría se calcula con ellas (fuga de información).
 - Random Forest dentro de un `Pipeline` (one-hot para las columnas de texto). Reparto 70 % train, 15 % validación y 15 % test, estratificado.
 - En test: **accuracy 68,4 %** y **F1 macro 0,57**, frente al 52,5 % de decir siempre la categoría más común. El clima no mejora la predicción, como se esperaba al ser una unión sintética.
+- **Modelo sin clima** (`models/modelo_sin_clima.joblib`): el mismo Random Forest solo con los 10 hábitos. En test: **accuracy 69,8 %** y **F1 macro 0,61**. Es el que usa la web cuando no se elige ciudad ni día.
+- `scikit-learn` va fijado a la versión 1.9.1 en `requirements.txt`, que es con la que se guardaron los modelos.
 
 ## Modelo de lenguaje
 
@@ -161,10 +164,10 @@ Cada petición lleva un `request_id` que aparece en la respuesta y en los logs, 
 ## Tests e integración continua
 
 ```bash
-pytest -q          # 27 passed, sin red ni claves (la IA va en mock)
+pytest -q          # 29 passed, sin red ni claves (la IA va en mock)
 ```
 
-- 17 tests del Proyecto II (ingesta, modelo, cliente IA, pipeline) + 10 de la API: camino feliz, errores 400, IA caída (503 en el chat y predicción sin explicación en `/predict`), health degradado y métricas.
+- 17 tests del Proyecto II (ingesta, modelo, cliente IA, pipeline) + 12 de la API: camino feliz con y sin clima, errores 400, IA caída (503 en el chat y predicción sin explicación en `/predict`), health degradado y métricas.
 - GitHub Actions (`.github/workflows/ci.yml`) los ejecuta en cada push y en cada pull request.
 
 ## Despliegue (Render)
@@ -181,5 +184,5 @@ Para crearlo desde cero: Render → **New → Blueprint** → elegir este repo �
 
 ## Versión y uso de IA
 
-- Release candidate `v0.9.0-rc1`: ver `RELEASE.md`.
+- Versión final `v1.0.0` (antes, release candidate `v0.9.0-rc1`): ver `RELEASE.md`.
 - Uso de IA en el desarrollo y en el producto: ver `AI_USAGE.md`.

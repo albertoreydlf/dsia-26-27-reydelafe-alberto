@@ -18,6 +18,10 @@
     "accuracy": 0.6839,
     "f1_macro": 0.5717
   },
+  "test_modelo_sin_clima": {
+    "accuracy": 0.698,
+    "f1_macro": 0.6115
+  },
   "acierto_diciendo_siempre_la_mas_comun": 0.5247,
   "clases": [
     "Mild Deficit",

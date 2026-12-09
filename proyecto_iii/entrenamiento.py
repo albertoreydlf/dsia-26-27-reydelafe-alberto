@@ -19,6 +19,8 @@ logger = logging.getLogger(__name__)
 
 CARPETA_MODELOS = Path(__file__).parent / "models"
 RUTA_MODELO = CARPETA_MODELOS / "modelo.joblib"
+# el modelo sin clima lo usa la web cuando no se elige ciudad ni fecha
+RUTA_MODELO_SIN_CLIMA = CARPETA_MODELOS / "modelo_sin_clima.joblib"
 RUTA_METRICAS = CARPETA_MODELOS / "metricas.json"
 SEMILLA = 42
 
@@ -102,7 +104,8 @@ def evaluar(modelo, X, y):
     }
 
 
-def ejecutar_entrenamiento(ruta_modelo=RUTA_MODELO, ruta_metricas=RUTA_METRICAS):
+def ejecutar_entrenamiento(ruta_modelo=RUTA_MODELO, ruta_metricas=RUTA_METRICAS,
+                           ruta_modelo_sin_clima=RUTA_MODELO_SIN_CLIMA):
     """Entrena, compara sin clima y con clima, y guarda el modelo y las metricas."""
     df = cargar_datos()
     X_train, X_val, X_test, y_train, y_val, y_test = dividir_datos(df)
@@ -121,6 +124,7 @@ def ejecutar_entrenamiento(ruta_modelo=RUTA_MODELO, ruta_metricas=RUTA_METRICAS)
     # nos quedamos con el de clima, que es el que usa todo el pipeline
     # el test se usa una sola vez, al final, para dar la nota definitiva
     test_final = evaluar(modelo_con_clima, X_test, y_test)
+    test_sin_clima = evaluar(modelo_sin_clima, X_test[COLUMNAS_SIN_CLIMA], y_test)
     clases = list(modelo_con_clima.classes_)
     matriz = confusion_matrix(y_test, modelo_con_clima.predict(X_test), labels=clases)
     logger.info("Test del modelo final: %s", test_final)
@@ -132,12 +136,15 @@ def ejecutar_entrenamiento(ruta_modelo=RUTA_MODELO, ruta_metricas=RUTA_METRICAS)
         "reparto": {"train": len(X_train), "validacion": len(X_val), "test": len(X_test)},
         "validacion": {"sin_clima": val_sin_clima, "con_clima": val_con_clima},
         "test_modelo_final": test_final,
+        "test_modelo_sin_clima": test_sin_clima,
         "acierto_diciendo_siempre_la_mas_comun": acierto_sin_modelo,
         "clases": clases,
         "matriz_confusion_test": matriz.tolist(),
     }
 
     joblib.dump(modelo_con_clima, ruta_modelo, compress=3)
+    # guardamos tambien el de sin clima: asi la web puede predecir solo con los habitos
+    joblib.dump(modelo_sin_clima, ruta_modelo_sin_clima, compress=3)
     with open(ruta_metricas, "w") as fichero:
         json.dump(metricas, fichero, indent=2)
     logger.info("Modelo guardado en %s", ruta_modelo)

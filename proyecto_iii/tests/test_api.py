@@ -53,6 +53,7 @@ def test_predict_camino_feliz(cliente):
     assert cuerpo["prediccion"] in cuerpo["probabilidades"]
     assert 0 <= cuerpo["confianza"] <= 1
     assert cuerpo["proveedor"] == "mock"
+    assert cuerpo["modelo_sklearn"] == "con clima"
     assert cuerpo["clima_usado"]["ciudad"] == "Sevilla"
     assert cuerpo["request_id"]
 
@@ -71,6 +72,27 @@ def test_predict_ciudad_que_no_existe_da_400(cliente):
 
     assert respuesta.status_code == 400
     assert "ciudad" in respuesta.get_json()["error"]
+
+
+def test_predict_sin_ciudad_ni_fecha_usa_el_modelo_sin_clima(cliente):
+    persona = {campo: valor for campo, valor in PERSONA.items() if campo not in ("ciudad", "fecha")}
+
+    respuesta = cliente.post("/predict", json=persona)
+    cuerpo = respuesta.get_json()
+
+    assert respuesta.status_code == 200
+    assert cuerpo["modelo_sklearn"] == "sin clima"
+    assert cuerpo["clima_usado"] is None
+    assert cuerpo["prediccion"] in cuerpo["probabilidades"]
+
+
+def test_predict_ciudad_sin_fecha_da_400(cliente):
+    persona = {**PERSONA, "fecha": None}
+
+    respuesta = cliente.post("/predict", json=persona)
+
+    assert respuesta.status_code == 400
+    assert "van juntas" in respuesta.get_json()["error"]
 
 
 def test_predict_si_falla_la_ia_sigue_dando_la_prediccion(cliente, monkeypatch):

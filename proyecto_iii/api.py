@@ -20,6 +20,7 @@ from entrenamiento import (
     COLUMNAS_TEXTO,
     RUTA_METRICAS,
     RUTA_MODELO,
+    RUTA_MODELO_SIN_CLIMA,
 )
 from ingesta import CIUDADES, RUTA_SALIDA, VARIABLES_CLIMA
 from procesamiento import cargar_modelo, predecir
@@ -70,11 +71,12 @@ def proveedor_ia():
     return os.getenv("AI_PROVIDER", "mock")
 
 
-def obtener_modelo():
-    """Carga el modelo de scikit-learn una sola vez."""
-    if "modelo" not in _cache:
-        _cache["modelo"] = cargar_modelo(RUTA_MODELO)
-    return _cache["modelo"]
+def obtener_modelo(con_clima=True):
+    """Carga una sola vez el modelo de scikit-learn: el de con clima o el de solo habitos."""
+    clave = "modelo" if con_clima else "modelo_sin_clima"
+    if clave not in _cache:
+        _cache[clave] = cargar_modelo(RUTA_MODELO if con_clima else RUTA_MODELO_SIN_CLIMA)
+    return _cache[clave]
 
 
 def obtener_datos():
@@ -108,6 +110,11 @@ def validar_persona(datos):
         valor = datos.get(campo)
         if not isinstance(valor, str) or not valor.strip():
             errores.append(f"'{campo}' tiene que ser un texto")
+    # la ciudad y la fecha son opcionales, pero van juntas: o las dos o ninguna
+    if not usa_clima(datos):
+        if datos.get("ciudad") or datos.get("fecha"):
+            errores.append("'ciudad' y 'fecha' van juntas: manda las dos o ninguna")
+        return errores
     if datos.get("ciudad") not in CIUDADES:
         errores.append(f"'ciudad' tiene que ser una de estas: {list(CIUDADES)}")
     try:
@@ -116,6 +123,11 @@ def validar_persona(datos):
     except (ValueError, TypeError):
         errores.append("'fecha' tiene que tener el formato AAAA-MM-DD")
     return errores
+
+
+def usa_clima(datos):
+    """True si la peticion trae ciudad y fecha (entonces se usa el modelo con clima)."""
+    return bool(datos.get("ciudad")) and bool(datos.get("fecha"))
 
 
 def respuesta_error(mensaje, codigo, request_id):
@@ -134,9 +146,10 @@ def health():
     checks = {}
 
     try:
-        obtener_modelo()
+        obtener_modelo(con_clima=True)
+        obtener_modelo(con_clima=False)
         checks["modelo"] = "ok"
-    except Exception as error:  # cualquier fallo al cargar el modelo cuenta como no sano
+    except Exception as error:  # cualquier fallo al cargar los modelos cuenta como no sano
         checks["modelo"] = f"error: {error}"
 
     checks["datos"] = "ok" if RUTA_SALIDA.exists() else "error: falta la tabla del sueno con clima"
@@ -168,7 +181,7 @@ def opciones():
 
 @app.post("/predict")
 def predict():
-    """Recibe los habitos de una persona, predice su deuda de sueno y pide la explicacion."""
+    """Recibe los habitos de una persona (y si quiere ciudad y fecha), predice y pide la explicacion."""
     request_id = str(uuid.uuid4())[:8]  # un id corto para seguir esta peticion en los logs
     datos = request.get_json(silent=True)
     if not isinstance(datos, dict):
@@ -180,24 +193,31 @@ def predict():
         logger.warning("predict_rechazada request_id=%s errores=%s", request_id, errores)
         return respuesta_error("; ".join(errores), 400, request_id)
 
-    # 1. el clima real de la ciudad y el dia elegidos
-    clima, fecha_clima = buscar_clima(datos["ciudad"], datos["fecha"])
-
-    # 2. una tabla de una sola fila con todo lo que necesita el modelo
     habitos = {campo: datos[campo] for campo in COLUMNAS_SIN_CLIMA}
-    fila = pd.DataFrame([{**habitos, **clima}])
+    con_clima = usa_clima(datos)
 
-    # 3. prediccion con el modelo de scikit-learn
-    modelo = obtener_modelo()
-    resultado = predecir(modelo, fila).iloc[0]
-    probabilidades = modelo.predict_proba(fila[COLUMNAS_CON_CLIMA])[0]
+    # 1. si hay ciudad y fecha, el clima real de ese dia; si no, solo los habitos
+    if con_clima:
+        clima, fecha_clima = buscar_clima(datos["ciudad"], datos["fecha"])
+        fila = pd.DataFrame([{**habitos, **clima}])
+        columnas = COLUMNAS_CON_CLIMA
+        clima_usado = {"ciudad": datos["ciudad"], "fecha": fecha_clima, **clima}
+    else:
+        fila = pd.DataFrame([habitos])
+        columnas = COLUMNAS_SIN_CLIMA
+        clima_usado = None
+
+    # 2. prediccion con el modelo de scikit-learn que toque
+    modelo = obtener_modelo(con_clima)
+    resultado = predecir(modelo, fila, columnas).iloc[0]
+    probabilidades = modelo.predict_proba(fila[columnas])[0]
     prediccion = str(resultado["prediccion"])
     confianza = float(resultado["confianza"])
 
     contador = METRICAS["predicciones_por_categoria"]
     contador[prediccion] = contador.get(prediccion, 0) + 1
 
-    # 4. explicacion con el modelo de lenguaje. Si falla, la prediccion sigue valiendo
+    # 3. explicacion con el modelo de lenguaje. Si falla, la prediccion sigue valiendo
     proveedor = proveedor_ia()
     explicacion, modelo_ia, aviso = None, None, None
     inicio = time.perf_counter()
@@ -211,8 +231,8 @@ def predict():
     LATENCIAS_IA_MS.append(latencia_ms)
 
     logger.info(
-        "predict_ok request_id=%s prediccion=%s confianza=%.2f proveedor=%s latency_ms=%d",
-        request_id, prediccion, confianza, proveedor, latencia_ms,
+        "predict_ok request_id=%s modelo=%s prediccion=%s confianza=%.2f proveedor=%s latency_ms=%d",
+        request_id, "con_clima" if con_clima else "sin_clima", prediccion, confianza, proveedor, latencia_ms,
     )
     return jsonify({
         "request_id": request_id,
@@ -221,7 +241,8 @@ def predict():
         "probabilidades": {
             str(clase): round(float(p), 3) for clase, p in zip(modelo.classes_, probabilidades)
         },
-        "clima_usado": {"ciudad": datos["ciudad"], "fecha": fecha_clima, **clima},
+        "modelo_sklearn": "con clima" if con_clima else "sin clima",
+        "clima_usado": clima_usado,
         "explicacion": explicacion,
         "proveedor": proveedor,
         "modelo_ia": modelo_ia,
@@ -284,6 +305,7 @@ def metrics():
         "proveedor_ia": proveedor_ia(),
         "modelo_sklearn": {
             "test": metricas_modelo.get("test_modelo_final"),
+            "test_sin_clima": metricas_modelo.get("test_modelo_sin_clima"),
             "acierto_diciendo_siempre_la_mas_comun": metricas_modelo.get("acierto_diciendo_siempre_la_mas_comun"),
         },
     })

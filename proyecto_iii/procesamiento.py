@@ -23,14 +23,15 @@ def cargar_modelo(ruta=RUTA_MODELO):
     return modelo
 
 
-def predecir(modelo, df):
+def predecir(modelo, df, columnas=COLUMNAS_CON_CLIMA):
     """Devuelve la misma tabla con dos columnas nuevas: prediccion y confianza."""
-    # comprobamos que estan todas las columnas con las que se entreno el modelo
-    faltan = [columna for columna in COLUMNAS_CON_CLIMA if columna not in df.columns]
+    # columnas: con las que se entreno el modelo (con clima por defecto, o solo habitos)
+    # comprobamos que estan todas
+    faltan = [columna for columna in columnas if columna not in df.columns]
     if faltan:
         raise ValueError(f"Faltan columnas para predecir: {faltan}")
 
-    X = df[COLUMNAS_CON_CLIMA]
+    X = df[columnas]
     df = df.copy()
     df["prediccion"] = modelo.predict(X)
     # predict_proba da la probabilidad de cada categoria, nos quedamos con la mas alta

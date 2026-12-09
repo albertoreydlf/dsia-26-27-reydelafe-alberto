@@ -1,6 +1,7 @@
 """Interfaz web del Proyecto III (Streamlit). No toca el modelo: todo se lo pide a la API por HTTP."""
 
 import os
+import time
 from datetime import date
 
 import pandas as pd
@@ -29,10 +30,10 @@ NOMBRES_APPS = {
 }
 
 
-def llamar_api(metodo, ruta, json=None):
+def llamar_api(metodo, ruta, json=None, timeout=TIMEOUT):
     """Hace la peticion a la API y devuelve (codigo, cuerpo). Si no hay conexion devuelve (None, mensaje)."""
     try:
-        respuesta = requests.request(metodo, f"{API_URL}{ruta}", json=json, timeout=TIMEOUT)
+        respuesta = requests.request(metodo, f"{API_URL}{ruta}", json=json, timeout=timeout)
         return respuesta.status_code, respuesta.json()
     except requests.RequestException as error:
         return None, {"error": f"No se puede conectar con la API en {API_URL} ({error})"}
@@ -42,7 +43,21 @@ def llamar_api(metodo, ruta, json=None):
 def obtener_opciones():
     """Los valores de los desplegables se los pedimos a la API (salen de los datos reales)."""
     codigo, cuerpo = llamar_api("GET", "/opciones")
-    return cuerpo if codigo == 200 else None
+    if codigo != 200:
+        # lanzamos un error en vez de devolver None: asi la cache NO se guarda el fallo
+        raise ConnectionError(cuerpo.get("error", "La API no responde"))
+    return cuerpo
+
+
+def despertar_api(espera_maxima=150):
+    """En Render la API se duerme si nadie la usa. La llamamos hasta que conteste (como mucho unos 2 minutos)."""
+    limite = time.time() + espera_maxima
+    while time.time() < limite:
+        codigo, _ = llamar_api("GET", "/health", timeout=30)
+        if codigo is not None:  # ha contestado nuestra API (aunque diga degraded)
+            return True
+        time.sleep(5)
+    return False
 
 
 st.set_page_config(page_title="Sueño y hábitos nocturnos", page_icon="🌙", layout="wide")
@@ -62,9 +77,19 @@ st.markdown(
     unsafe_allow_html=True,
 )
 st.caption(
-    "Predice tu deuda de sueño a partir de tus hábitos antes de dormir y del clima del día, "
+    "Predice tu deuda de sueño a partir de tus hábitos antes de dormir (y, si quieres, del clima de un día) "
     "y te lo explica un modelo de lenguaje. Proyecto III · DSIA"
 )
+
+# la primera vez que se abre la web, nos aseguramos de que la API esta despierta
+if not st.session_state.get("api_lista"):
+    with st.spinner("Despertando el servidor... la primera vez puede tardar hasta un minuto."):
+        st.session_state.api_lista = despertar_api()
+    if not st.session_state.api_lista:
+        st.error("El servidor no responde ahora mismo. Prueba a recargar la página en un minuto.")
+        if st.button("Reintentar"):
+            st.rerun()
+        st.stop()
 
 pestana_prediccion, pestana_chat, pestana_monitor = st.tabs(
     ["🔮 Predicción", "💬 Chatbot", "🩺 Monitorización"]
@@ -74,11 +99,22 @@ pestana_prediccion, pestana_chat, pestana_monitor = st.tabs(
 # Pestana 1: prediccion (linea "producto")
 # ---------------------------------------------------------------------------
 with pestana_prediccion:
-    opciones = obtener_opciones()
+    try:
+        opciones = obtener_opciones()
+    except ConnectionError:
+        opciones = None
     if opciones is None:
-        st.error(f"No se puede conectar con la API en {API_URL}. ¿Está arrancada?")
+        st.error(f"No se puede conectar con la API en {API_URL}. Recarga la página en unos segundos.")
+        if st.button("Reintentar", key="reintentar_opciones"):
+            st.rerun()
     else:
         st.subheader("Tus hábitos antes de dormir")
+        # el clima es opcional: va fuera del formulario para que la tarjeta cambie al pulsarlo
+        usar_clima = st.toggle(
+            "🌦️ Añadir el clima de un día concreto (opcional)",
+            help="Sin clima la predicción usa solo tus hábitos, y acierta igual o un poco más. "
+                 "El clima es un ejercicio de enriquecer los datos con una API.",
+        )
         # el formulario sin borde y dentro tres "tarjetas" con borde, una por tema
         with st.form("formulario", border=False):
             col1, col2, col3 = st.columns(3, gap="large")
@@ -103,12 +139,16 @@ with pestana_prediccion:
                 cafeina = st.slider("Cafeína después de las 17:00 (mg)", 0, 400, 50,
                                     help="Un café normal tiene unos 80 mg")
                 ejercicio = st.slider("Minutos de ejercicio al día", 0, 180, 30)
-                ciudad = st.selectbox("Ciudad", opciones["ciudad"])
-                fecha = st.date_input(
-                    "Día (2025)", value=date(2025, 6, 15),
-                    min_value=date(2025, 1, 1), max_value=date(2025, 12, 31),
-                    help="Se usa el clima real de ese día en esa ciudad",
-                )
+                if usar_clima:
+                    ciudad = st.selectbox("Ciudad", opciones["ciudad"])
+                    fecha = st.date_input(
+                        "Día (2025)", value=date(2025, 6, 15),
+                        min_value=date(2025, 1, 1), max_value=date(2025, 12, 31),
+                        help="Se usa el clima real de ese día en esa ciudad",
+                    )
+                else:
+                    st.caption("Sin clima: la predicción se hace solo con tus hábitos. "
+                               "Si quieres añadirlo, activa el interruptor de arriba.")
 
             st.write("")  # un poco de aire antes del boton
             # el boton va centrado: tres columnas y el boton en la del medio, a todo su ancho
@@ -128,9 +168,10 @@ with pestana_prediccion:
                 "blue_light_filter_active": int(filtro_azul),
                 "caffeine_post_5pm_mg": cafeina,
                 "physical_activity_min": ejercicio,
-                "ciudad": ciudad,
-                "fecha": fecha.isoformat(),
             }
+            if usar_clima:
+                persona["ciudad"] = ciudad
+                persona["fecha"] = fecha.isoformat()
             with st.spinner("Preguntando a la API..."):
                 codigo, cuerpo = llamar_api("POST", "/predict", json=persona)
 
@@ -142,6 +183,7 @@ with pestana_prediccion:
                 with col_a:
                     st.metric("Predicción", CATEGORIAS.get(prediccion, prediccion))
                     st.metric("Confianza del modelo", f"{cuerpo['confianza']:.0%}")
+                    st.caption(f"Modelo usado: {cuerpo['modelo_sklearn']}")
                 with col_b:
                     probabilidades = pd.Series(cuerpo["probabilidades"])
                     probabilidades.index = [CATEGORIAS.get(c, c) for c in probabilidades.index]
@@ -154,8 +196,9 @@ with pestana_prediccion:
                 else:
                     st.warning(cuerpo["aviso"])
 
-                with st.expander("Clima usado (dato real de Open-Meteo)"):
-                    st.json(cuerpo["clima_usado"])
+                if cuerpo["clima_usado"]:
+                    with st.expander("Clima usado (dato real de Open-Meteo)"):
+                        st.json(cuerpo["clima_usado"])
                 with st.expander("Respuesta completa de la API (JSON)"):
                     st.caption(f"POST {API_URL}/predict · request_id {cuerpo['request_id']}")
                     st.json(cuerpo)
@@ -231,6 +274,9 @@ with pestana_monitor:
         c6.metric("F1 macro (test)", f"{test.get('f1_macro', 0):.3f}")
         base = metricas["modelo_sklearn"]["acierto_diciendo_siempre_la_mas_comun"] or 0
         c7.metric("Acierto sin modelo (siempre la más común)", f"{base:.1%}")
+        sin_clima = metricas["modelo_sklearn"].get("test_sin_clima")
+        if sin_clima:
+            st.caption(f"Modelo sin clima (test): accuracy {sin_clima['accuracy']:.1%} · F1 macro {sin_clima['f1_macro']:.3f}")
 
         if metricas["predicciones_por_categoria"]:
             st.write("Predicciones hechas desde que arrancó la API:")
